@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Builds the item list for the planned "Präpositionen" game: words with a
+governed preposition (Rektion) — "sich freuen auf + Akk.", "Angst vor + Dat."
+— each with a fresh example sentence that has a gap for the preposition.
+
+Sources (see the owner discussion of 2026-11-29 for why):
+- Candidates come from Spello's own corpus (lib/words.ts), level by level.
+- The pairing, case and a NEW sentence are written by the model (pass 1).
+  Nothing is copied from published lists or grammar books.
+- Pass 2 re-checks every item independently: the model sees only the gapped
+  sentence, the hint and the four options, never the intended answer, and
+  fills the gap itself. Any disagreement, or a second option that also
+  fits, flags the item for human review.
+- The Goethe-Zertifikat word lists (dtz_wortliste_*.pdf in the repo root,
+  untracked, © Goethe-Institut) are used only as a level check: does the
+  pairing occur in that level's (or a lower level's) list? Their sentences
+  are never stored or shown.
+
+Usage (key from the environment, or OPENAI_API_KEY=... in .env.local):
+    python3 scripts/generate-preposition-exercises.py generate --levels A1 A2
+    python3 scripts/generate-preposition-exercises.py audit
+    python3 scripts/generate-preposition-exercises.py review   # writes the review files
+
+Resumable: results are cached in scripts/.preposition-exercises-cache.json
+(gitignored); re-running only fills in what's missing.
+"""
+import argparse
+import csv
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORDS_PATH = os.path.join(REPO_ROOT, 'lib', 'words.ts')
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+CACHE_PATH = os.path.join(SCRIPTS, '.preposition-exercises-cache.json')
+GOETHE_TEXT_PATH = os.path.join(SCRIPTS, '.goethe-wordlist-text.json')
+REVIEW_DIR = os.path.join(SCRIPTS, 'review')
+
+MODEL = 'gpt-5.6-sol'
+BATCH_SIZE = 15
+MAX_WORKERS = 4
+RELEVANT_TYPES = {'noun', 'verb', 'adjective'}
+LEVEL_ORDER = ['A1', 'A2', 'B1', 'B2']
+# Which Goethe list covers which level (A2 has no list of its own in the repo).
+GOETHE_PDFS = {'A1': 'dtz_wortliste_A1.pdf', 'B1': 'dtz_wortliste_B1.pdf'}
+PREPOSITIONS = {
+    'an', 'auf', 'aus', 'bei', 'durch', 'für', 'gegen', 'in', 'mit', 'nach',
+    'über', 'um', 'unter', 'von', 'vor', 'zu', 'zwischen',
+}
+
+
+def load_key():
+    key = os.environ.get('OPENAI_API_KEY')
+    env_path = os.path.join(REPO_ROOT, '.env.local')
+    if not key and os.path.exists(env_path):
+        for line in open(env_path, encoding='utf-8'):
+            if line.strip().startswith('OPENAI_API_KEY='):
+                key = line.split('=', 1)[1].strip().strip('"\'')
+    if not key:
+        sys.exit('Set OPENAI_API_KEY in the environment or in .env.local first.')
+    return key
+
+
+ENTRY_RE = re.compile(
+    r"\{\s*id:\s*'(?P<id>\w+)',\s*de:\s*'(?P<de>(?:[^'\\]|\\.)*)'"
+    r"(?:,\s*article:\s*'(?P<article>[^']*)')?.*?"
+    r"en:\s*'(?P<en>(?:[^'\\]|\\.)*)'.*?"
+    r"type:\s*'(?P<type>\w+)'.*?"
+    r"level:\s*'(?P<level>\w+)'"
+)
+
+
+def parse_words(levels):
+    content = open(WORDS_PATH, encoding='utf-8').read()
+    words = []
+    for line in content.split('\n'):
+        m = ENTRY_RE.search(line)
+        if not m or m.group('type') not in RELEVANT_TYPES or m.group('level') not in levels:
+            continue
+        words.append({
+            'id': m.group('id'), 'de': m.group('de').replace("\\'", "'"),
+            'article': m.group('article'), 'en': m.group('en').replace("\\'", "'"),
+            'type': m.group('type'), 'level': m.group('level'),
+        })
+    return words
+
+
+def load_cache():
+    if os.path.exists(CACHE_PATH):
+        return json.load(open(CACHE_PATH, encoding='utf-8'))
+    return {'generated': {}, 'audited': {}}
+
+
+def save_cache(cache):
+    tmp = CACHE_PATH + '.tmp'
+    json.dump(cache, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    os.replace(tmp, CACHE_PATH)
+
+
+def call_openai(key, system, user, schema_name, schema):
+    body = {
+        'model': MODEL,
+        'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
+        'response_format': {'type': 'json_schema', 'json_schema': {'name': schema_name, 'strict': True, 'schema': schema}},
+        'reasoning_effort': 'medium',
+    }
+    for attempt, max_tokens in enumerate((6000, 12000, 16000)):
+        body['max_completion_tokens'] = max_tokens
+        req = urllib.request.Request(
+            'https://api.openai.com/v1/chat/completions', data=json.dumps(body).encode(),
+            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'},
+        )
+        for retry in range(6):
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    result = json.loads(resp.read())
+                break
+            except urllib.error.HTTPError as e:
+                text = e.read().decode(errors='replace')
+                if e.code == 429 and 'insufficient_quota' not in text and retry < 5:
+                    time.sleep(min(2 ** (retry + 1), 30))
+                    continue
+                raise RuntimeError(f'HTTP {e.code}: {text[:300]}')
+        raw = result['choices'][0]['message'].get('content')
+        if raw:
+            return json.loads(raw), result.get('usage', {})
+    raise RuntimeError('empty response even at the largest token budget')
+
+
+# --- Pass 1: generate -------------------------------------------------------
+
+ITEM_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'required': ['id', 'rule', 'preposition', 'case', 'meaning_en', 'sentence', 'hint_en', 'hint_zh', 'also_valid', 'distractors'],
+    'properties': {
+        'id': {'type': 'string'},
+        'rule': {'type': 'string'},
+        'preposition': {'type': 'string'},
+        'case': {'type': 'string', 'enum': ['Akk', 'Dat']},
+        'meaning_en': {'type': 'string'},
+        'sentence': {'type': 'string'},
+        'hint_en': {'type': 'string'},
+        'hint_zh': {'type': 'string'},
+        'also_valid': {'type': 'array', 'items': {'type': 'string'}},
+        'distractors': {'type': 'array', 'items': {'type': 'string'}},
+    },
+}
+GEN_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['items'],
+    'properties': {'items': {'type': 'array', 'items': ITEM_SCHEMA}},
+}
+
+GEN_PROMPT = """You are a careful German teacher building exercises for a vocabulary app.
+You get a JSON list of German words (id, de, type, article, English gloss) from CEFR level {level}.
+
+For each word, decide whether it has a GOVERNED preposition (Rektion) that learners must memorise
+with it: a verb ("warten auf", "sich freuen auf", "denken an"), an adjective ("stolz auf",
+"zufrieden mit") or a noun ("Angst vor", "Interesse an"). Location idioms ("am Bahnhof") do NOT
+count, and neither do verbs that take a plain accusative/dative object with no preposition. Most
+words have none: return items only for real, common pairings a {level} learner meets. If a word has
+two common pairings with different meanings (sich freuen auf / über), you may return one item for
+each. Return nothing for the other words.
+
+For each item:
+- id: the word's id.
+- rule: the pairing as a learner would memorise it, e.g. "sich freuen auf + Akk.", "Angst vor + Dat.".
+- preposition: just the preposition, lowercase ("auf").
+- case: "Akk" or "Dat" — the case the preposition governs in this pairing.
+- meaning_en: a few English words for what the pairing means ("to look forward to").
+- sentence: ONE new, natural, everyday German sentence (max 12 words) using the pairing, with
+  exactly "___" where the preposition goes. Use only vocabulary a {level} learner knows.
+  The preposition must not contract with the article (no am/im/zum/zur/vom/beim/ins/ans): write a
+  sentence where it stands alone. The word right after the gap must make the case visible
+  (an article or pronoun such as den/dem/einen/einem/der/die/mich/mir/dich/dir/ihn/ihm/uns/euch),
+  never a bare plural, a name or a da-/wo-compound.
+- hint_en / hint_zh: the whole sentence translated into natural English / Simplified Chinese.
+- also_valid: other prepositions this SAME word also commonly takes (e.g. "über" for "sich freuen
+  auf"), so the game never offers them as wrong answers. Empty array if none.
+- distractors: exactly 3 prepositions (from: an, auf, aus, bei, für, gegen, in, mit, nach, über,
+  um, von, vor, zu) that learners plausibly confuse with the answer but that are WRONG in this
+  sentence. Never the answer, never anything in also_valid.
+
+Respond as JSON: {{"items": [...]}}."""
+
+
+def generate(key, levels):
+    cache = load_cache()
+    words = [w for w in parse_words(levels) if w['id'] not in cache['generated']]
+    print(f'{len(words)} words to check')
+    batches = [words[i:i + BATCH_SIZE] for i in range(0, len(words), BATCH_SIZE)]
+
+    def run(batch):
+        level = batch[0]['level']
+        payload = [{k: w[k] for k in ('id', 'de', 'type', 'article', 'en') if w[k]} for w in batch]
+        out, usage = call_openai(key, GEN_PROMPT.format(level=level), json.dumps(payload, ensure_ascii=False), 'items', GEN_SCHEMA)
+        return batch, out['items'], usage
+
+    totals = {'in': 0, 'out': 0}
+    with ThreadPoolExecutor(MAX_WORKERS) as pool:
+        futures = [pool.submit(run, b) for b in batches]
+        for n, f in enumerate(as_completed(futures), 1):
+            try:
+                batch, items, usage = f.result()
+            except Exception as e:
+                print(f'  batch failed (will retry on re-run): {e}')
+                continue
+            by_word = {w['id']: [] for w in batch}
+            for it in items:
+                if it['id'] in by_word and valid_item(it):
+                    by_word[it['id']].append(it)
+            for w in batch:
+                cache['generated'][w['id']] = {'word': w, 'items': by_word[w['id']]}
+            totals['in'] += usage.get('prompt_tokens', 0)
+            totals['out'] += usage.get('completion_tokens', 0)
+            save_cache(cache)
+            print(f'  {n}/{len(batches)} batches, {sum(len(v["items"]) for v in cache["generated"].values())} items so far')
+    print(f'tokens: {totals}')
+
+
+# Mechanical checks on top of the prompt — anything failing is dropped.
+def valid_item(it):
+    p = it['preposition'].strip().lower()
+    if p not in PREPOSITIONS or it['sentence'].count('___') != 1:
+        return False
+    if len(set(d.lower() for d in it['distractors'])) != 3 or p in [d.lower() for d in it['distractors']]:
+        return False
+    if any(d.lower() in [a.lower() for a in it['also_valid']] for d in it['distractors']):
+        return False
+    return len(it['sentence'].split()) <= 16
+
+
+# --- Pass 2: independent audit ---------------------------------------------
+
+AUDIT_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['results'],
+    'properties': {'results': {'type': 'array', 'items': {
+        'type': 'object', 'additionalProperties': False,
+        'required': ['key', 'answer', 'case', 'other_fitting', 'natural', 'note'],
+        'properties': {
+            'key': {'type': 'string'},
+            'answer': {'type': 'string'},
+            'case': {'type': 'string', 'enum': ['Akk', 'Dat']},
+            'other_fitting': {'type': 'array', 'items': {'type': 'string'}},
+            'natural': {'type': 'boolean'},
+            'note': {'type': 'string'},
+        },
+    }}},
+}
+
+AUDIT_PROMPT = """You are checking German grammar exercises. Each has a sentence with one gap "___",
+its English meaning, and four options. For each:
+- answer: the option that correctly and naturally fills the gap with that meaning.
+- case: the case that preposition governs in this sentence ("Akk" or "Dat").
+- other_fitting: any OTHER options that would also be grammatical and natural there (even with a
+  slightly different meaning). Empty if none.
+- natural: true if the completed sentence is natural, correct German a native speaker would say.
+- note: a short reason when something is off, otherwise "".
+Respond as JSON: {"results": [...]}, one per exercise, keeping each "key"."""
+
+
+def audit(key):
+    cache = load_cache()
+    todo = []
+    for wid, entry in cache['generated'].items():
+        for i, it in enumerate(entry['items']):
+            k = f'{wid}#{i}'
+            if k not in cache['audited']:
+                options = [it['preposition']] + it['distractors']
+                random.Random(k).shuffle(options)
+                todo.append({'key': k, 'sentence': it['sentence'], 'meaning': it['hint_en'], 'options': options})
+    print(f'{len(todo)} items to audit')
+    batches = [todo[i:i + BATCH_SIZE] for i in range(0, len(todo), BATCH_SIZE)]
+
+    def run(batch):
+        out, _ = call_openai(key, AUDIT_PROMPT, json.dumps(batch, ensure_ascii=False), 'audit', AUDIT_SCHEMA)
+        return out['results']
+
+    with ThreadPoolExecutor(MAX_WORKERS) as pool:
+        for n, f in enumerate(as_completed([pool.submit(run, b) for b in batches]), 1):
+            try:
+                for r in f.result():
+                    cache['audited'][r['key']] = r
+            except Exception as e:
+                print(f'  batch failed (will retry on re-run): {e}')
+                continue
+            save_cache(cache)
+            print(f'  {n}/{len(batches)} batches')
+
+
+# --- Level check against the Goethe lists (facts only) ---------------------
+
+def goethe_text():
+    if os.path.exists(GOETHE_TEXT_PATH):
+        return json.load(open(GOETHE_TEXT_PATH, encoding='utf-8'))
+    js = r"""
+const fs = require('fs');
+import('pdfjs-dist/legacy/build/pdf.mjs').then(async pdfjs => {
+  const out = {};
+  for (const [level, file] of Object.entries(JSON.parse(process.argv[1]))) {
+    if (!fs.existsSync(file)) continue;
+    const d = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)) }).promise;
+    let t = '';
+    for (let i = 1; i <= d.numPages; i++) {
+      const c = await (await d.getPage(i)).getTextContent();
+      t += c.items.map(x => x.str + (x.hasEOL ? '\n' : ' ')).join('');
+    }
+    out[level] = t.replace(/[ \t]+/g, ' ');
+  }
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+    res = subprocess.run(['node', '-e', js, json.dumps(GOETHE_PDFS)], cwd=REPO_ROOT, capture_output=True, text=True)
+    data = json.loads(res.stdout or '{}')
+    json.dump(data, open(GOETHE_TEXT_PATH, 'w', encoding='utf-8'))
+    return data
+
+
+def seen_in_goethe(texts, word, prep, level):
+    stem = re.sub(r'^sich ', '', word['de']).split()[0].lower()[:5]
+    for lv, text in texts.items():
+        if LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(level) + 1:
+            continue
+        for line in text.lower().split('\n'):
+            if stem in line and re.search(rf'\b{re.escape(prep)}\b', line):
+                return lv
+    return ''
+
+
+# --- Review files -----------------------------------------------------------
+
+def review():
+    cache = load_cache()
+    texts = goethe_text()
+    rows = []
+    for wid, entry in cache['generated'].items():
+        for i, it in enumerate(entry['items']):
+            a = cache['audited'].get(f'{wid}#{i}')
+            flags = []
+            if not a:
+                flags.append('not audited')
+            else:
+                if a['answer'].lower() != it['preposition'].lower():
+                    flags.append(f"checker chose '{a['answer']}'")
+                if a['case'] != it['case']:
+                    flags.append(f"checker says {a['case']}")
+                if a['other_fitting']:
+                    flags.append('also fits: ' + ', '.join(a['other_fitting']))
+                if not a['natural']:
+                    flags.append('unnatural: ' + a['note'])
+            goethe = seen_in_goethe(texts, entry['word'], it['preposition'], entry['word']['level'])
+            rows.append({
+                'level': entry['word']['level'], 'word': entry['word']['de'], 'rule': it['rule'],
+                'sentence': it['sentence'], 'hint_en': it['hint_en'], 'hint_zh': it['hint_zh'],
+                'answer': f"{it['preposition']} + {it['case']}", 'wrong_options': ', '.join(it['distractors']),
+                'also_valid': ', '.join(it['also_valid']), 'goethe_list': goethe, 'flags': '; '.join(flags),
+            })
+    rows.sort(key=lambda r: (LEVEL_ORDER.index(r['level']), r['word']))
+    os.makedirs(REVIEW_DIR, exist_ok=True)
+    path = os.path.join(REVIEW_DIR, 'preposition-exercises.csv')
+    with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ['level'])
+        w.writeheader()
+        w.writerows(rows)
+    flagged = [r for r in rows if r['flags']]
+    print(f'{len(rows)} items, {len(flagged)} flagged, '
+          f"{sum(1 for r in rows if r['goethe_list'])} found in a Goethe list -> {os.path.relpath(path, REPO_ROOT)}")
+    for lv in LEVEL_ORDER:
+        n = sum(1 for r in rows if r['level'] == lv)
+        if n:
+            print(f'  {lv}: {n} items, {sum(1 for r in flagged if r["level"] == lv)} flagged')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('step', choices=['generate', 'audit', 'review'])
+    ap.add_argument('--levels', nargs='+', default=['A1', 'A2'])
+    args = ap.parse_args()
+    if args.step == 'review':
+        review()
+        return
+    key = load_key()
+    if args.step == 'generate':
+        generate(key, set(args.levels))
+    else:
+        audit(key)
+
+
+if __name__ == '__main__':
+    main()
