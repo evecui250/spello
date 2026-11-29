@@ -14,6 +14,8 @@ import { speakWord } from '../lib/speech';
 import { getOrCreateDeviceId } from '../lib/telemetry';
 import { supabase } from '../lib/supabase';
 import { PointsIcon } from './icons';
+import ArticleWordImage from './ArticleWordImage';
+import { ARTICLE_COLOR } from '../lib/articleColors';
 
 // A 45-second der/die/das drill, sitting alongside WordMatchGame
 // ("Wortpaare") in the post-goal bonus round -- same overall shape
@@ -287,11 +289,14 @@ export default function ArtikelBlitzGame({
             </div>
           )}
 
+          <ArticleWordImage word={current} revealed={!!feedback} />
+
           <div className="text-center min-h-[80px] flex flex-col justify-center">
             {feedback ? (
               <>
-                <div className={`text-lg font-bold ${feedback.correct ? 'text-good-deep' : 'text-clay'}`}>
-                  {feedback.article} {feedback.de}{feedback.correct ? ' ✓' : ''}
+                <div className="text-lg font-bold text-ink">
+                  <span style={{ color: ARTICLE_COLOR[feedback.article].text }}>{feedback.article}</span> {feedback.de}
+                  <span className={feedback.correct ? 'text-good-deep' : 'text-clay'}>{feedback.correct ? ' ✓' : ' ✗'}</span>
                 </div>
                 <div className="text-ink-soft text-base mt-1">{feedback.en}</div>
               </>
@@ -302,22 +307,25 @@ export default function ArtikelBlitzGame({
 
           <div className="flex gap-3 w-full max-w-[340px]">
             {(['der', 'die', 'das'] as Article[]).map(a => {
-              let cls = 'border-2 border-accent/30 bg-paper/80 text-ink hover:border-accent/70';
-              if (answerState?.chosen === a) {
-                cls = answerState.correct
-                  ? 'border-2 border-good-deep bg-good/25 text-good-deep animate-pet-happy'
-                  : 'border-2 border-clay bg-clay/20 text-clay animate-shake';
-              } else if (answerState && !answerState.correct && current.article === a) {
-                cls = 'border-2 border-good-deep bg-good/25 text-good-deep';
-              }
+              // Each button always wears its article's colour (that's the
+              // memory hook). Right/wrong is shown by filling the correct
+              // article's button and shaking a wrong pick — not by green/red,
+              // which would clash with das/die's own colours.
+              const c = ARTICLE_COLOR[a];
+              const isAnswer = !!answerState && current.article === a;
+              const pickedWrong = answerState?.chosen === a && !answerState.correct;
+              const anim = answerState?.chosen === a ? (answerState.correct ? 'animate-pet-happy' : 'animate-shake') : '';
               return (
                 <button
                   key={a}
                   onClick={() => answer(a)}
                   disabled={disabled}
-                  className={`flex-1 py-5 rounded-xl font-extrabold text-xl tracking-wide transition-colors ${cls} disabled:pointer-events-none`}
+                  className={`flex-1 py-5 rounded-xl font-extrabold text-xl tracking-wide border-2 transition-colors ${anim} disabled:pointer-events-none`}
+                  style={isAnswer
+                    ? { backgroundColor: c.solid, borderColor: c.solid, color: '#fff' }
+                    : { backgroundColor: pickedWrong ? c.soft : 'rgba(255,255,255,0.7)', borderColor: c.solid, color: c.text, opacity: answerState && !isAnswer && !pickedWrong ? 0.55 : 1 }}
                 >
-                  {a}
+                  {pickedWrong ? `${a} ✗` : a}
                 </button>
               );
             })}
