@@ -25,6 +25,7 @@ import LetterInputRow, { LetterInputRowHandle } from './LetterInputRow';
 import SpecialCharButtons from './SpecialCharButtons';
 import VoiceInputButton from './VoiceInputButton';
 import SpeakerButton from './SpeakerButton';
+import SpeakerIcon from './SpeakerIcon';
 import TextSpeakerButton from './TextSpeakerButton';
 import TranslationChoiceCard from './TranslationChoiceCard';
 import WordMeaningChoiceCard from './WordMeaningChoiceCard';
@@ -43,7 +44,8 @@ import PluralGame from './PluralGame';
 import SignInNudge from './SignInNudge';
 import WordInfoPanel from './WordInfoPanel';
 import GlossPopup from './GlossPopup';
-import { speakWord, speakText, stopSpeech, prefetchWordAudio } from '../lib/speech';
+import { speakWord, speakText, stopSpeech, prefetchWordAudio, playRecording } from '../lib/speech';
+import { ListeningSentence, cachedListening, prefetchListening, reportListening, splitAtAnswer } from '../lib/listening';
 import { imageUrlForWord } from '../lib/wordImage';
 import { WORDS_WITH_IMAGES } from '../lib/wordImageManifest';
 import { scheduleSync, syncNow } from '../lib/sync';
@@ -1424,6 +1426,13 @@ export default function DailySessionFlow() {
   // (see isStudyListenFill) — swaps the card's lower half for
   // SentenceExercise until the learner moves on.
   const [buildingSentence, setBuildingSentence] = useState(false);
+  // The 3rd review's final step as a whole sentence to listen to (see
+  // lib/listening.ts) — set as the card loads, only when one is ready;
+  // otherwise that step stays the single-word one.
+  const [listening, setListening] = useState<ListeningSentence | null>(null);
+  const [listenInput, setListenInput] = useState('');
+  const [listenReported, setListenReported] = useState(false);
+  const listenRef = useRef<HTMLInputElement | null>(null);
   // The bonus paragraph exercise's own generation status -- separate from
   // `status`/`directSentenceStatus` above since it's a wholly different
   // phase (study-paragraph) that can't overlap with either of those. Reset
@@ -1663,7 +1672,15 @@ export default function DailySessionFlow() {
     // no-hint review — see REVIEW_PLAN) and audio IS this round's prompt
     // now, not an optional pronunciation aid, so it always plays on load
     // regardless of the autoPlayAudio setting.
-    if (mode === 'review' && round === 4) speakWord(w);
+    // With a listening sentence ready, the sentence is the prompt instead.
+    const listen = mode === 'review' && round === 4 ? cachedListening(w) : null;
+    setListening(listen);
+    setListenInput('');
+    setListenReported(false);
+    if (mode === 'review' && round === 4) {
+      if (listen) playRecording(listen.audioUrl, listen.sentence);
+      else speakWord(w);
+    }
   };
 
   function enterRoundsPhase(ds: DailySession, mode: RoundMode) {
@@ -1890,6 +1907,10 @@ export default function DailySessionFlow() {
     // ones now, in the background, so their cards and multiple-choice
     // questions play the real voice rather than the browser's.
     prefetchWordAudio(wordsById([...ds.studyWordIds, ...ds.reviewWordIds]));
+    // The 3rd review's listening sentences (strong-stage words), prepared
+    // now in the background so their cards never wait.
+    const progressNow = getAllProgress();
+    prefetchListening(wordsById(ds.reviewWordIds).filter(w => progressNow[w.id]?.mascotStage === 'medium'), getSettings().level);
     if (ds.phase === 'study-mcq') enterStudyMcqPhase(ds);
     else if (ds.phase === 'study-rounds') beginStudy(ds);
     else if (ds.phase === 'review-mcq') enterReviewMcqPhase(ds);
@@ -2099,6 +2120,14 @@ export default function DailySessionFlow() {
     } else {
       playWord();
     }
+  };
+
+  // The listening step's Check: the form heard in the sentence.
+  const handleListenCheck = () => {
+    if (!listening || feedback !== null) return;
+    listenRef.current?.blur();
+    stopSpeech();
+    submitResult(checkAnswer(listening.answer, listenInput));
   };
 
   // Check works with blanks left (a learner with no idea can still see
@@ -3322,7 +3351,36 @@ export default function DailySessionFlow() {
 
         <div className="text-center">
           <RoundWordImage word={word} />
-          {isFinalNoHintReview ? (
+          {isFinalNoHintReview && listening ? (
+            <div className="flex flex-col items-center gap-3">
+              <div className="text-xs uppercase tracking-wide text-ink-soft">Listen and type the missing word</div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => playRecording(listening.audioUrl, listening.sentence)}
+                  aria-label="Play the sentence"
+                  className="flex items-center justify-center w-16 h-16 rounded-full bg-accent/15 text-label hover:bg-accent/25 active:scale-95 transition-all"
+                >
+                  <SpeakerIcon className="w-7 h-7" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playRecording(listening.audioUrl, listening.sentence, 0.75)}
+                  aria-label="Play it slower"
+                  className="flex items-center justify-center w-11 h-11 rounded-full bg-accent/10 text-label hover:bg-accent/20 active:scale-95 transition-all text-xl"
+                >
+                  🐢
+                </button>
+              </div>
+              <p className="text-lg font-semibold text-ink leading-relaxed px-2">
+                {splitAtAnswer(listening)[0]}
+                <span className={`inline-block min-w-[4rem] mx-1 border-b-2 ${feedback === null ? 'border-accent/60' : feedback ? 'border-good text-good-deep' : 'border-clay text-clay'}`}>
+                  {feedback === null ? '\u00a0' : listening.answer}
+                </span>
+                {splitAtAnswer(listening)[1]}
+              </p>
+            </div>
+          ) : isFinalNoHintReview ? (
             <div className="flex flex-col items-center gap-2">
               <div className="text-xs uppercase tracking-wide text-ink-soft">Listen and spell what you hear</div>
               <SpeakerButton
@@ -3361,7 +3419,7 @@ export default function DailySessionFlow() {
             exercise or, in copy-mode, already shows the word in full —
             nothing to mask there) and any round-1 Hint-demotion (still
             pure copy-mode, same reasoning). */}
-        {(currentRound > 1 || (isStudyListenFill && feedback !== null && !buildingSentence)) && (
+        {(currentRound > 1 || (isStudyListenFill && feedback !== null && !buildingSentence)) && !(isFinalNoHintReview && listening) && (
           <div className="flex flex-col gap-2">
             {exampleSentence && (
               <ReferenceSentence example={exampleSentence} word={word} masked={feedback === null} />
@@ -3395,6 +3453,23 @@ export default function DailySessionFlow() {
           </>
         ) : (
           <>
+            {isFinalNoHintReview && listening ? (
+              <input
+                ref={listenRef}
+                value={listenInput}
+                onChange={e => setListenInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && listenInput.trim()) handleListenCheck(); }}
+                disabled={feedback !== null}
+                autoFocus
+                placeholder="the word you hear"
+                autoCapitalize="off"
+                autoCorrect="off"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full text-center text-xl font-semibold border-2 border-accent/70 rounded-xl px-3 py-2.5 text-ink bg-paper focus:outline-none focus:border-accent disabled:opacity-70"
+              />
+            ) : (
+            <>
             {word.type === 'noun' && word.article && (
               needsArticle ? (
                 <div className="text-center -mb-2">
@@ -3438,6 +3513,8 @@ export default function DailySessionFlow() {
                 articleRowRef.current?.focusLast();
               } : undefined}
             />
+            </>
+            )}
 
             {/* Sits in normal flow right after the blanks (not inside the
                 mt-auto block below) — reported that the middle of the
@@ -3447,7 +3524,7 @@ export default function DailySessionFlow() {
                 up here doesn't disturb the mt-auto block's own height
                 consistency (see its own comment) since that block's floor
                 is unchanged either way. */}
-            {feedback === null && <SpecialCharButtons inputRef={activeInputRef} />}
+            {feedback === null && <SpecialCharButtons inputRef={isFinalNoHintReview && listening ? listenRef : activeInputRef} />}
 
             {/* min-h keeps this action area a consistent height across both
                 states — without it, the "answering" layout (Check + Hint)
@@ -3463,7 +3540,7 @@ export default function DailySessionFlow() {
             {feedback === null ? (
               <div className="flex flex-col gap-3 min-h-48 mt-auto">
                 <button
-                  onClick={handleSubmit}
+                  onClick={isFinalNoHintReview && listening ? handleListenCheck : handleSubmit}
                   className="w-full bg-accent text-white py-3 rounded-xl font-semibold disabled:opacity-40 hover:bg-accent-deep active:scale-95 transition-all"
                 >
                   Check
@@ -3489,7 +3566,15 @@ export default function DailySessionFlow() {
             ) : (
               <div className="flex flex-col gap-3 min-h-48 mt-auto">
                 <div className={`text-center py-3 px-2 rounded-xl font-semibold text-lg break-words ${feedback ? 'bg-good/25 text-good-deep' : 'bg-clay/20 text-clay'}`}>
-                  {feedback ? '✓ Correct!' : (
+                  {isFinalNoHintReview && listening ? (
+                    <>
+                      {feedback ? '✓ Correct!' : <>✗ The answer is: <span>{listening.answer}</span></>}
+                      <div className={`text-sm font-medium mt-1 ${feedback ? 'text-good-deep/80' : 'text-clay/80'}`}>
+                        {word.article ? `${word.article} ` : ''}{word.de} ·{' '}
+                        {getSettings().nativeLanguage === 'zh' ? (listening.hintZh || listening.hintEn) : listening.hintEn}
+                      </div>
+                    </>
+                  ) : feedback ? '✓ Correct!' : (
                     <>
                       ✗ The answer is:{' '}
                       <span className="">{word.article ? `${word.article} ` : ''}{word.de}</span>{' '}
@@ -3499,12 +3584,22 @@ export default function DailySessionFlow() {
                   {/* This round's prompt was audio, not a shown translation
                       (see isFinalNoHintReview) — the meaning is only
                       revealed now, alongside the spelling correction. */}
-                  {isFinalNoHintReview && (
+                  {isFinalNoHintReview && !listening && (
                     <div className={`text-sm font-medium mt-1 ${feedback ? 'text-good-deep/80' : 'text-clay/80'}`}>
                       {glossFor(word, getSettings().nativeLanguage)}
                     </div>
                   )}
                 </div>
+                {isFinalNoHintReview && listening && (
+                  <button
+                    type="button"
+                    disabled={listenReported}
+                    onClick={() => { setListenReported(true); void reportListening(listening); }}
+                    className="-mt-1 self-center text-xs text-ink-soft hover:text-ink underline disabled:no-underline"
+                  >
+                    {listenReported ? 'Thanks — it will be replaced' : 'Something wrong with this sentence?'}
+                  </button>
+                )}
                 {feedback && canBuildSentence && (
                   <button
                     key="sentence"

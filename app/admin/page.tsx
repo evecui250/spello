@@ -104,6 +104,10 @@ interface AdminStats {
   // Each device's current theme (most recent ping wins) -- see admin-
   // stats' own comment for the dark -> bright ordering.
   themeBreakdown: { theme: string; count: number }[];
+  listeningSentences?: {
+    total: number;
+    recent: { key: string; word_de: string; level: string | null; sentence: string; answer: string; hint_en: string | null; reports: number; audio_verified: boolean; updated_at: string }[];
+  };
   // Bonus games -- see the game_plays migrations and admin-stats' own
   // comment. Distinct-people counts for each game, plus a plain total for
   // Rapid Review (a `source`, not a `game`), each broken into three
@@ -635,6 +639,34 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+
+      {/* Listening sentences (3rd review) — made on first use and shared;
+          skim for anything off. Reported ones are replaced next time. */}
+      {stats.listeningSentences && (
+        <div className="bg-amber-50/75 backdrop-blur-sm rounded-2xl border border-amber-100/50 shadow-sm p-5 flex flex-col gap-3">
+          <h2 className="font-semibold text-stone-800">Listening sentences ({stats.listeningSentences.total} made)</h2>
+          {stats.listeningSentences.recent.length === 0 ? (
+            <p className="text-stone-500 text-sm">None yet — they're made the first time a learner reaches a word's 3rd review.</p>
+          ) : (
+            <div className="flex flex-col gap-2 max-h-96 overflow-y-auto">
+              {stats.listeningSentences.recent.map(r => (
+                <div key={r.key} className="bg-white/60 rounded-lg px-3 py-2">
+                  <p className="text-stone-700 text-sm">
+                    {r.sentence.split(r.answer).map((part, i, arr) => (
+                      <span key={i}>{part}{i < arr.length - 1 && <b>{r.answer}</b>}</span>
+                    ))}
+                  </p>
+                  <p className="text-stone-400 text-xs mt-0.5">
+                    {r.word_de} · {r.level ?? '?'} · {r.hint_en}
+                    {!r.audio_verified && ' · audio not verified (not used)'}
+                    {r.reports > 0 && ` · reported ${r.reports}×`}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bug reports */}
       <div className="bg-amber-50/75 backdrop-blur-sm rounded-2xl border border-amber-100/50 shadow-sm p-5 flex flex-col gap-3">

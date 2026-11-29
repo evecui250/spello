@@ -533,6 +533,18 @@ export function speakSentence(text: string, opts: { onLoading?: (loading: boolea
   });
 }
 
+// A ready-made recording at `url` (a listening sentence, see
+// lib/listening.ts), with the same stop/volume handling as word clips.
+// rate < 1 plays it slower without changing the pitch.
+export function playRecording(url: string, fallbackText: string, rate = 1): void {
+  stopSpeech();
+  playUrl(url, fallbackText);
+  if (currentAudio) {
+    currentAudio.playbackRate = rate;
+    currentAudio.preservesPitch = true;
+  }
+}
+
 export function speakText(text: string, onFailure?: () => void): void {
   speakWithBrowserVoice(text, 0, null, undefined, onFailure);
 }

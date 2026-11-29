@@ -784,6 +784,15 @@ Deno.serve(async (req: Request) => {
         purchasedAt: r.purchased_at as string,
       }));
 
+    // The newest listening sentences (see listening-sentence), so an admin
+    // can skim what's being made; reported ones are replaced on next use.
+    const { data: listeningRows } = await supabase
+      .from('listening_sentences')
+      .select('key, word_de, level, sentence, answer, hint_en, reports, audio_verified, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(100);
+    const { count: listeningTotal } = await supabase.from('listening_sentences').select('key', { count: 'exact', head: true });
+
     return json({
       totals: {
         totalAccounts,
@@ -828,6 +837,7 @@ Deno.serve(async (req: Request) => {
       geoBreakdown,
       themeBreakdown,
       bonusGames,
+      listeningSentences: { total: listeningTotal ?? 0, recent: listeningRows ?? [] },
       registeredLearners,
       leaderboardToday,
       // Signed-in/synced learners only — see the comment on the query
