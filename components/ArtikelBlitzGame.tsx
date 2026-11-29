@@ -15,6 +15,7 @@ import { getOrCreateDeviceId } from '../lib/telemetry';
 import { supabase } from '../lib/supabase';
 import { PointsIcon } from './icons';
 import ArticleWordImage from './ArticleWordImage';
+import { WORDS_WITH_IMAGES } from '../lib/wordImageManifest';
 import { ARTICLE_COLOR } from '../lib/articleColors';
 
 // A 45-second der/die/das drill, sitting alongside WordMatchGame
@@ -294,7 +295,16 @@ export default function ArtikelBlitzGame({
           <div className="text-center min-h-[80px] flex flex-col justify-center">
             {feedback ? (
               <>
-                <div className="text-lg font-bold text-ink">
+                {/* A noun without a picture gets its colour moment here
+                    instead: the answer itself sits in the article's colour,
+                    the same circle-and-ring look the picture gets. */}
+                <div
+                  className={`text-lg font-bold text-ink ${WORDS_WITH_IMAGES.has(current.id) ? '' : 'px-5 py-2.5 rounded-full'}`}
+                  style={WORDS_WITH_IMAGES.has(current.id) ? undefined : {
+                    backgroundColor: ARTICLE_COLOR[feedback.article].soft,
+                    boxShadow: `inset 0 0 0 3px ${ARTICLE_COLOR[feedback.article].solid}`,
+                  }}
+                >
                   <span style={{ color: ARTICLE_COLOR[feedback.article].text }}>{feedback.article}</span> {feedback.de}
                   <span className={feedback.correct ? 'text-good-deep' : 'text-clay'}>{feedback.correct ? ' ✓' : ' ✗'}</span>
                 </div>
