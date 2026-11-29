@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Word, glossFor } from '../lib/words';
 import { checkAnswer } from '../lib/practice';
 import { perfectFormOf } from '../lib/pastTense';
-import { speakSentence, stopSpeech } from '../lib/speech';
+import { stopSpeech } from '../lib/speech';
 import { playCorrectChime } from '../lib/sound';
 import SpeakerButton from './SpeakerButton';
+import TextSpeakerButton from './TextSpeakerButton';
 import SpecialCharButtons from './SpecialCharButtons';
 
 // One verb of review's "Past tense" step (see lib/pastTense.ts):
@@ -35,8 +36,9 @@ export default function PastTenseCard({ word, nativeLanguage, position, total, o
     const participle = typed.trim().replace(/^sich\s+/i, '');
     const ok = aux === form.aux && checkAnswer(form.participle, participle);
     setResult(ok);
+    // Only the chime plays by itself: a sentence recording is made only
+    // when someone taps its 🔊 (owner call — see speakSentence).
     if (ok) playCorrectChime();
-    setTimeout(() => speakSentence(answer), ok ? 550 : 0);
   };
 
   const auxButton = (a: 'hat' | 'ist') => {
@@ -111,7 +113,8 @@ export default function PastTenseCard({ word, nativeLanguage, position, total, o
       ) : (
         <>
           <div className={`text-center py-3 px-2 rounded-xl font-semibold text-lg ${result ? 'bg-good/25 text-good-deep' : 'bg-clay/20 text-clay'}`}>
-            {result ? '✓ Correct!' : '✗ The answer is:'} <span className="whitespace-nowrap">{answer}</span>
+            {result ? '✓ Correct!' : '✗ The answer is:'} <span className="whitespace-nowrap">{answer}</span>{' '}
+            <TextSpeakerButton text={answer} className="align-middle" />
           </div>
           <button
             type="button"

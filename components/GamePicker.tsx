@@ -16,11 +16,12 @@ interface Props {
 // (ArtikelBlitzGame.tsx / WordMatchGame.tsx) -- purely a display label, not
 // read from either component, so a future change to one won't automatically
 // update the other.
-export type GameId = 'wortpaare' | 'artikel_blitz' | 'words_in_context';
+export type GameId = 'wortpaare' | 'artikel_blitz' | 'words_in_context' | 'prepositions';
 
 const GAMES: { id: GameId; icon: string; title: string; desc: string; badge: string }[] = [
   { id: 'wortpaare', icon: 'icon_game_wortpaare.png', title: 'Wortpaare', desc: 'Match German words to their meaning against the clock.', badge: '45s' },
   { id: 'artikel_blitz', icon: 'icon_game_artikel_blitz.png', title: 'Artikel Blitz', desc: 'der / die / das — as many nouns as you can.', badge: '45s' },
+  { id: 'prepositions', icon: 'icon_review.png', title: 'Präpositionen', desc: 'auf, an oder für? Pick the right preposition (and case) in a few quick sentences.', badge: '~1 min' },
   { id: 'words_in_context', icon: 'icon_mistake_notebook.png', title: 'Words in Context', desc: 'A short German text with your recent words — tap each into its blank.', badge: '~2 min' },
 ];
 

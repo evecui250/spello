@@ -1,7 +1,8 @@
 'use client';
 
 import { Word, LEVEL_ORDER } from './words';
-import { getSettings, getActiveLevel, cefrLevelFor, today, Settings } from './storage';
+import { getSettings, cefrLevelFor, today, Settings } from './storage';
+import { getGrammarProgress, saveGrammarProgress, PastTenseStat } from './grammarProgress';
 
 // Review's optional "Past tense" step (see DailySessionFlow's
 // review-past-tense phase): a few of today's review verbs, each asked as
@@ -30,30 +31,20 @@ export function perfectFormOf(w: Word): PerfectForm | null {
   return m ? { aux: m[1] as 'hat' | 'ist', reflexive: !!m[2], participle: m[3] } : null;
 }
 
-// Per-verb record, on this device only — it just decides which verbs come
-// up, never anything about the word's own review schedule.
-interface Stat { right: number; wrong: number; streak: number; last: string }
-const statsKey = () => `wb2_past_tense__${getActiveLevel()}`;
-
-function getStats(): Record<string, Stat> {
-  try {
-    return JSON.parse(localStorage.getItem(statsKey()) || '{}');
-  } catch {
-    return {};
-  }
+// Per-verb record, synced with the learner's other grammar practice (see
+// lib/grammarProgress.ts) — it just decides which verbs come up, never
+// anything about the word's own review schedule.
+function getStats(): Record<string, PastTenseStat> {
+  return getGrammarProgress().pastTense;
 }
 
 export function recordPastTense(id: string, correct: boolean): void {
-  try {
-    const all = getStats();
-    const s = all[id] ?? { right: 0, wrong: 0, streak: 0, last: '' };
-    all[id] = correct
-      ? { ...s, right: s.right + 1, streak: s.streak + 1, last: today() }
-      : { ...s, wrong: s.wrong + 1, streak: 0, last: today() };
-    localStorage.setItem(statsKey(), JSON.stringify(all));
-  } catch {
-    // Storage full/blocked — only the verb choice suffers.
-  }
+  const g = getGrammarProgress();
+  const s = g.pastTense[id] ?? { right: 0, wrong: 0, streak: 0, last: '' };
+  g.pastTense[id] = correct
+    ? { ...s, right: s.right + 1, streak: s.streak + 1, last: today() }
+    : { ...s, wrong: s.wrong + 1, streak: 0, last: today() };
+  saveGrammarProgress(g);
 }
 
 // The harder kinds come up more: "ist" verbs and irregular participles

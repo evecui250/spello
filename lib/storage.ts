@@ -2148,6 +2148,8 @@ export function resetEverything(): void {
   localStorage.removeItem(GOAL_DAYS_KEY);
   localStorage.removeItem(PARTIAL_DAYS_KEY);
   localStorage.removeItem(DAILY_WORD_LOG_KEY);
+  // Präpositionen / past-tense practice (see lib/grammarProgress.ts).
+  localStorage.removeItem('wb2_grammar_progress');
   localStorage.removeItem(STREAK_KEY);
   localStorage.removeItem(ACTIVE_LEVEL_KEY);
   localStorage.removeItem(KEYS.onboardingDone);

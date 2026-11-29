@@ -1,5 +1,6 @@
 'use client';
 
+import { getGrammarProgress, saveGrammarProgress, mergeGrammarProgress } from './grammarProgress';
 import { supabase } from './supabase';
 import {
   getActiveLevel, switchToLevel,
@@ -50,6 +51,7 @@ interface RemoteRow {
   custom_words: CustomWordsByLevel | null;
   daily_session: DailySessionByLevel | null;
   imported_books: ImportedBook[] | null;
+  grammar_progress?: unknown;
   updated_at: string | null;
 }
 
@@ -200,6 +202,10 @@ export async function pullAndMerge(userId: string): Promise<void> {
   // Must run before any per-profile loop below — allProfileLevels() reads
   // this registry, so a book imported on another device only gets its
   // progress/settings/words merged here once its id is known locally.
+  // Grammar practice (Präpositionen, past tense) is account-wide, not per
+  // book — merged item by item (see mergeGrammarProgress).
+  if (data.grammar_progress) saveGrammarProgress(mergeGrammarProgress(getGrammarProgress(), data.grammar_progress));
+
   const localBooks = getImportedBooksForSync();
   const mergedBooks = mergeImportedBooks(localBooks, data.imported_books);
   if (JSON.stringify(mergedBooks) !== JSON.stringify(localBooks)) saveImportedBooksFromSync(mergedBooks);
@@ -368,6 +374,9 @@ async function pushToRemote(userId: string): Promise<void> {
     // imported_books migration can't break sync for anyone who hasn't
     // imported anything).
     ...(getImportedBooksForSync().length > 0 ? { imported_books: getImportedBooksForSync() } : {}),
+    // Always sent (the column exists since 2026-11-29), so a reset's empty
+    // record reaches the server instead of the old one merging back in.
+    grammar_progress: getGrammarProgress(),
     updated_at: new Date().toISOString(),
     level: activeLevel,
   };
