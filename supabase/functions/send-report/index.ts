@@ -156,6 +156,7 @@ ${table([], [
   ['Artikel Blitz rounds', gameCount('artikel_blitz')],
   ['Words in Context texts', gameCount('words_in_context')],
   ['Präpositionen rounds', gameCount('prepositions')],
+  ['Plural rounds', gameCount('plurals')],
   ['Bonus sentences built', gameCount('sentence')],
 ])}
 <h3 style="margin:24px 0 6px">Most active</h3>

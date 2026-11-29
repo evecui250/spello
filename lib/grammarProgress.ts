@@ -4,7 +4,8 @@ import { today } from './storage';
 
 // Progress on grammar exercises that belong to the learner rather than to
 // one book — the Präpositionen game's per-item record (by item id, see
-// lib/prepositions.ts) and the past-tense step's per-verb stats (by word
+// lib/prepositions.ts), the Plural game's per-noun record (lib/plurals.ts)
+// and the past-tense step's per-verb stats (by word
 // id, see lib/pastTense.ts). One account-wide localStorage key, synced as
 // user_progress.grammar_progress and merged item by item (see
 // mergeGrammarProgress), so practising on the phone counts on the web too.
@@ -17,13 +18,15 @@ export interface PastTenseStat { right: number; wrong: number; streak: number; l
 
 export interface GrammarProgress {
   prep: Record<string, PrepositionRecord>;
+  // The Plural game, by word id — same record shape as prep.
+  plural: Record<string, PrepositionRecord>;
   pastTense: Record<string, PastTenseStat>;
 }
 
 const KEY = 'wb2_grammar_progress';
 
 function empty(): GrammarProgress {
-  return { prep: {}, pastTense: {} };
+  return { prep: {}, plural: {}, pastTense: {} };
 }
 
 export function getGrammarProgress(): GrammarProgress {
@@ -64,11 +67,11 @@ export function isPrepMastered(r?: PrepositionRecord): boolean {
 }
 
 // firstTry: answered right the first time it came up in this round.
-export function recordPrepAnswer(id: string, firstTry: boolean): void {
+export function recordPrepAnswer(id: string, firstTry: boolean, kind: 'prep' | 'plural' = 'prep'): void {
   const g = getGrammarProgress();
   const t = today();
-  const r = g.prep[id] ?? { days: [], last: '' };
-  g.prep[id] = { days: firstTry && !r.days.includes(t) ? [...r.days, t] : r.days, last: t };
+  const r = g[kind][id] ?? { days: [], last: '' };
+  g[kind][id] = { days: firstTry && !r.days.includes(t) ? [...r.days, t] : r.days, last: t };
   saveGrammarProgress(g);
 }
 
@@ -87,12 +90,19 @@ function mergePastTense(a: Record<string, PastTenseStat>, b: Record<string, Past
 export function mergeGrammarProgress(local: GrammarProgress, remote: unknown): GrammarProgress {
   if (!remote || typeof remote !== 'object') return local;
   const r = remote as Partial<GrammarProgress>;
-  const prep = { ...local.prep };
-  for (const [id, rec] of Object.entries(r.prep ?? {})) {
-    const cur = prep[id];
-    prep[id] = cur
-      ? { days: [...new Set([...cur.days, ...rec.days])].sort(), last: rec.last > cur.last ? rec.last : cur.last }
-      : rec;
-  }
-  return { prep, pastTense: mergePastTense(local.pastTense, r.pastTense ?? {}) };
+  const mergeRecords = (a: Record<string, PrepositionRecord>, b: Record<string, PrepositionRecord> = {}) => {
+    const out = { ...a };
+    for (const [id, rec] of Object.entries(b)) {
+      const cur = out[id];
+      out[id] = cur
+        ? { days: [...new Set([...cur.days, ...rec.days])].sort(), last: rec.last > cur.last ? rec.last : cur.last }
+        : rec;
+    }
+    return out;
+  };
+  return {
+    prep: mergeRecords(local.prep, r.prep),
+    plural: mergeRecords(local.plural, r.plural),
+    pastTense: mergePastTense(local.pastTense, r.pastTense ?? {}),
+  };
 }

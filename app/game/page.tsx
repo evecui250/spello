@@ -7,6 +7,7 @@ import ArtikelBlitzGame from '../../components/ArtikelBlitzGame';
 import GamePicker, { GameId } from '../../components/GamePicker';
 import WordsInContextGame from '../../components/WordsInContextGame';
 import PrepositionGame from '../../components/PrepositionGame';
+import PluralGame from '../../components/PluralGame';
 import { MascotStageId } from '../../lib/storage';
 
 // Standalone page for the game — no longer linked from Settings (owner
@@ -111,6 +112,7 @@ export default function GamePage() {
   }
 
   if (activeGame === 'picker') return <GamePicker onPick={setActiveGame} />;
+  if (activeGame === 'plurals') return <PluralGame source={source === 'daily_flow' ? 'daily_flow' : 'settings_preview'} />;
   if (activeGame === 'prepositions') return <PrepositionGame source={source === 'daily_flow' ? 'daily_flow' : 'settings_preview'} />;
   if (activeGame === 'words_in_context') return <WordsInContextGame source={source === 'daily_flow' ? 'daily_flow' : 'settings_preview'} />;
   if (activeGame === 'artikel_blitz') return <ArtikelBlitzGame source={source as 'settings_preview' | 'daily_flow'} />;

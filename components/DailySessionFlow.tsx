@@ -39,6 +39,7 @@ import ArtikelBlitzGame from './ArtikelBlitzGame';
 import GamePicker, { GameId } from './GamePicker';
 import WordsInContextGame from './WordsInContextGame';
 import PrepositionGame from './PrepositionGame';
+import PluralGame from './PluralGame';
 import SignInNudge from './SignInNudge';
 import WordInfoPanel from './WordInfoPanel';
 import GlossPopup from './GlossPopup';
@@ -3138,6 +3139,9 @@ export default function DailySessionFlow() {
     const onChooseGame = () => setActiveGame('picker');
     if (activeGame === 'artikel_blitz') {
       return <ArtikelBlitzGame source="daily_flow" onQuit={handleQuitPlay} onChooseGame={onChooseGame} />;
+    }
+    if (activeGame === 'plurals') {
+      return <PluralGame source="daily_flow" onQuit={handleQuitPlay} onChooseGame={onChooseGame} />;
     }
     if (activeGame === 'prepositions') {
       return <PrepositionGame source="daily_flow" onQuit={handleQuitPlay} onChooseGame={onChooseGame} />;

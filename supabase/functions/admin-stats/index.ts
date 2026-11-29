@@ -411,11 +411,13 @@ Deno.serve(async (req: Request) => {
     // Finished Words in Context texts (a bonus game since 2026-11-18).
     const wordsInContextPlays = { today: 0, last7Days: 0, allTime: 0 };
     const prepositionPlays = { today: 0, last7Days: 0, allTime: 0 };
+    const pluralPlays = { today: 0, last7Days: 0, allTime: 0 };
     for (const r of gamePlayRows ?? []) {
       const person = r.user_id ?? r.device_id;
       const counter = r.game === 'sentence' ? sentenceBuilds
         : r.game === 'words_in_context' ? wordsInContextPlays
-          : r.game === 'prepositions' ? prepositionPlays : null;
+          : r.game === 'prepositions' ? prepositionPlays
+            : r.game === 'plurals' ? pluralPlays : null;
       if (counter) {
         const d = dateStr(new Date(r.created_at));
         counter.allTime += 1;
@@ -446,6 +448,7 @@ Deno.serve(async (req: Request) => {
       sentenceBuilds,
       wordsInContextPlays,
       prepositionPlays,
+      pluralPlays,
     };
 
     // Every registered account, most-recently-active first — "who's
