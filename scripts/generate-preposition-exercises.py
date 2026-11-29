@@ -19,6 +19,7 @@ Sources (see the owner discussion of 2026-11-29 for why):
 Usage (key from the environment, or OPENAI_API_KEY=... in .env.local):
     python3 scripts/generate-preposition-exercises.py generate --levels A1 A2
     python3 scripts/generate-preposition-exercises.py audit
+    python3 scripts/generate-preposition-exercises.py repair   # swap options that also fit, then audit again
     python3 scripts/generate-preposition-exercises.py review   # writes the review files
 
 Resumable: results are cached in scripts/.preposition-exercises-cache.json
@@ -177,8 +178,10 @@ For each item:
 - meaning_en: a few English words for what the pairing means ("to look forward to").
 - sentence: ONE new, natural, everyday German sentence (max 12 words) using the pairing, with
   exactly "___" where the preposition goes. Use only vocabulary a {level} learner knows.
-  The preposition must not contract with the article (no am/im/zum/zur/vom/beim/ins/ans): write a
-  sentence where it stands alone. The word right after the gap must make the case visible
+  The preposition must not contract with the article (no am/im/zum/zur/vom/beim/ins/ans) — and
+  don't write the stiff uncontracted form either ("bei dem Arzt", "zu dem Kurs", "von dem Lehrer",
+  "zu der Familie", "an dem Wetter", "in das Kino"): after bei/von/zu/an/in use an indefinite or
+  possessive article (einem, meinem, deiner…), a pronoun, or a plural instead. The word right after the gap must make the case visible
   (an article or pronoun such as den/dem/einen/einem/der/die/mich/mir/dich/dir/ihn/ihm/uns/euch),
   never a bare plural, a name or a da-/wo-compound.
 - hint_en / hint_zh: the whole sentence translated into natural English / Simplified Chinese.
@@ -226,9 +229,20 @@ def generate(key, levels):
 
 
 # Mechanical checks on top of the prompt — anything failing is dropped.
+# Preposition + definite article pairs German merges (beim, zum, zur, vom,
+# am, im, ins, ans): the full form in a sentence sounds stiff.
+CONTRACTING = {('bei', 'dem'), ('von', 'dem'), ('zu', 'dem'), ('zu', 'der'), ('in', 'dem'),
+               ('an', 'dem'), ('in', 'das'), ('an', 'das')}
+
+
+def stiff_uncontracted(it):
+    m = re.search(r'___ (\w+)', it['sentence'])
+    return bool(m) and (it['preposition'].strip().lower(), m.group(1).lower()) in CONTRACTING
+
+
 def valid_item(it):
     p = it['preposition'].strip().lower()
-    if p not in PREPOSITIONS or it['sentence'].count('___') != 1:
+    if p not in PREPOSITIONS or it['sentence'].count('___') != 1 or stiff_uncontracted(it):
         return False
     if len(set(d.lower() for d in it['distractors'])) != 3 or p in [d.lower() for d in it['distractors']]:
         return False
@@ -293,6 +307,48 @@ def audit(key):
                 continue
             save_cache(cache)
             print(f'  {n}/{len(batches)} batches')
+
+
+# --- Repair: wrong options that turned out to fit too ----------------------
+# Any option the checker found also fits the sentence becomes "also valid"
+# for that item and is swapped for another commonly-confused preposition;
+# the item is then checked again from scratch.
+
+CONFUSABLES = ['an', 'auf', 'für', 'über', 'mit', 'von', 'zu', 'bei', 'nach', 'vor', 'in', 'um', 'aus', 'gegen']
+
+
+def redo_stiff():
+    cache = load_cache()
+    redo = [wid for wid, e in cache['generated'].items() if any(stiff_uncontracted(it) for it in e['items'])]
+    for wid in redo:
+        n = len(cache['generated'][wid]['items'])
+        del cache['generated'][wid]
+        for i in range(n):
+            cache['audited'].pop(f'{wid}#{i}', None)
+    save_cache(cache)
+    print(f'{len(redo)} words with stiff "bei dem"-style sentences cleared; run "generate" again')
+
+
+def repair():
+    cache = load_cache()
+    fixed = 0
+    for wid, entry in cache['generated'].items():
+        for i, it in enumerate(entry['items']):
+            k = f'{wid}#{i}'
+            a = cache['audited'].get(k)
+            if not a or not a['other_fitting'] or a['answer'].lower() != it['preposition'].lower():
+                continue
+            fitting = {o.lower() for o in a['other_fitting']}
+            it['also_valid'] = sorted({*(x.lower() for x in it['also_valid']), *fitting})
+            keep = [d for d in it['distractors'] if d.lower() not in fitting]
+            pool = [c for c in CONFUSABLES if c != it['preposition'].lower() and c not in it['also_valid'] and c not in keep]
+            random.Random(k).shuffle(pool)
+            it['distractors'] = keep + pool[:3 - len(keep)]
+            it['repairs'] = it.get('repairs', 0) + 1
+            del cache['audited'][k]
+            fixed += 1
+    save_cache(cache)
+    print(f'{fixed} items given new wrong options; run "audit" again to re-check them')
 
 
 # --- Level check against the Goethe lists (facts only) ---------------------
@@ -380,11 +436,17 @@ def review():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('step', choices=['generate', 'audit', 'review'])
+    ap.add_argument('step', choices=['generate', 'audit', 'repair', 'redo-stiff', 'review'])
     ap.add_argument('--levels', nargs='+', default=['A1', 'A2'])
     args = ap.parse_args()
     if args.step == 'review':
         review()
+        return
+    if args.step == 'repair':
+        repair()
+        return
+    if args.step == 'redo-stiff':
+        redo_stiff()
         return
     key = load_key()
     if args.step == 'generate':
