@@ -20,6 +20,8 @@ Usage (key from the environment, or OPENAI_API_KEY=... in .env.local):
     python3 scripts/generate-preposition-exercises.py generate --levels A1 A2
     python3 scripts/generate-preposition-exercises.py audit
     python3 scripts/generate-preposition-exercises.py repair   # swap options that also fit, then audit again
+    python3 scripts/generate-preposition-exercises.py a1-basics  # A1: time & place chunks instead
+    python3 scripts/generate-preposition-exercises.py select --levels A1 A2  # top 30 / 60, in order
     python3 scripts/generate-preposition-exercises.py review   # writes the review files
 
 Resumable: results are cached in scripts/.preposition-exercises-cache.json
@@ -145,7 +147,7 @@ ITEM_SCHEMA = {
         'id': {'type': 'string'},
         'rule': {'type': 'string'},
         'preposition': {'type': 'string'},
-        'case': {'type': 'string', 'enum': ['Akk', 'Dat']},
+        'case': {'type': 'string', 'enum': ['Akk', 'Dat', 'none']},
         'meaning_en': {'type': 'string'},
         'sentence': {'type': 'string'},
         'hint_en': {'type': 'string'},
@@ -261,7 +263,7 @@ AUDIT_SCHEMA = {
         'properties': {
             'key': {'type': 'string'},
             'answer': {'type': 'string'},
-            'case': {'type': 'string', 'enum': ['Akk', 'Dat']},
+            'case': {'type': 'string', 'enum': ['Akk', 'Dat', 'none']},
             'other_fitting': {'type': 'array', 'items': {'type': 'string'}},
             'natural': {'type': 'boolean'},
             'note': {'type': 'string'},
@@ -270,9 +272,10 @@ AUDIT_SCHEMA = {
 }
 
 AUDIT_PROMPT = """You are checking German grammar exercises. Each has a sentence with one gap "___",
-its English meaning, and four options. For each:
+its English meaning, and several options. For each:
 - answer: the option that correctly and naturally fills the gap with that meaning.
-- case: the case that preposition governs in this sentence ("Akk" or "Dat").
+- case: the case that preposition governs in this sentence ("Akk" or "Dat"; "none" if the option is a
+  fused form like am/im/zum whose case isn't being asked).
 - other_fitting: any OTHER options that would also be grammatical and natural there (even with a
   slightly different meaning). Empty if none.
 - natural: true if the completed sentence is natural, correct German a native speaker would say.
@@ -341,7 +344,8 @@ def repair():
             fitting = {o.lower() for o in a['other_fitting']}
             it['also_valid'] = sorted({*(x.lower() for x in it['also_valid']), *fitting})
             keep = [d for d in it['distractors'] if d.lower() not in fitting]
-            pool = [c for c in CONFUSABLES if c != it['preposition'].lower() and c not in it['also_valid'] and c not in keep]
+            source = sorted(CHUNK_ANSWERS) if it.get('kind') == 'chunk' else CONFUSABLES
+            pool = [c for c in source if c != it['preposition'].lower() and c not in it['also_valid'] and c not in keep]
             random.Random(k).shuffle(pool)
             it['distractors'] = keep + pool[:3 - len(keep)]
             it['repairs'] = it.get('repairs', 0) + 1
@@ -349,6 +353,119 @@ def repair():
             fixed += 1
     save_cache(cache)
     print(f'{fixed} items given new wrong options; run "audit" again to re-check them')
+
+
+# --- A1: time and place chunks ----------------------------------------------
+# A1 learners meet prepositions as fixed chunks of time and place ("am
+# Montag", "um 8 Uhr", "im Januar", "mit dem Bus", "nach Hause"), not as
+# verb pairings, so A1 gets its own set: the answer may be a fused form
+# (am/im/zum…) and there's no case question.
+
+A1_KEY = 'A1-basics'
+CHUNK_ANSWERS = {'am', 'im', 'um', 'an', 'in', 'ins', 'zum', 'zur', 'nach', 'zu', 'mit', 'von', 'vom',
+                 'bei', 'beim', 'seit', 'ab', 'bis', 'für', 'auf', 'vor', 'aus', 'über', 'ans'}
+
+A1_PROMPT = """You are a careful German teacher building a beginner (CEFR A1) exercise set.
+List the 40 most useful A1 preposition chunks, most common first: time (am Montag, am Morgen,
+um 8 Uhr, im Januar, im Sommer, in der Nacht, seit, vor, ab…), place and direction (in der
+Schule, zu Hause, nach Hause, zum Arzt, ins Kino, aus Deutschland, bei meiner Oma…), transport
+(mit dem Bus) and a few everyday fixed phrases every beginner needs (warten auf, Danke für).
+Each chunk is one item; don't repeat the same pattern twice (one item for "am + weekday").
+
+For each item:
+- id: a short slug ("am-wochentag").
+- rule: what the learner should remember, e.g. "am + Wochentag (am Montag)", "um + Uhrzeit".
+- preposition: the exact word that fills the gap, which may be a fused form (am, im, zum, ins…).
+- case: "none".
+- meaning_en: a few English words.
+- sentence: ONE short, natural everyday sentence (max 10 words) with exactly "___" for that word,
+  using only A1 vocabulary.
+- hint_en / hint_zh: the whole sentence in natural English / Simplified Chinese.
+- also_valid: other words that would also be correct in this exact sentence (ideally none —
+  write the sentence so only one fits).
+- distractors: exactly 3 words beginners really confuse here (e.g. an/in/um for "am Montag"),
+  all WRONG in this sentence.
+Respond as JSON: {"items": [...]}, in order from most to least useful."""
+
+
+def valid_chunk(it):
+    p = it['preposition'].strip().lower()
+    ds = [d.strip().lower() for d in it['distractors']]
+    return (p in CHUNK_ANSWERS and it['sentence'].count('___') == 1 and len(set(ds)) == 3 and p not in ds
+            and not any(d in [a.lower() for a in it['also_valid']] for d in ds) and len(it['sentence'].split()) <= 14)
+
+
+def a1_basics(key):
+    cache = load_cache()
+    out, usage = call_openai(key, A1_PROMPT, 'Make the list.', 'items', GEN_SCHEMA)
+    items = []
+    for rank, it in enumerate(out['items']):
+        if valid_chunk(it):
+            items.append({**it, 'id': A1_KEY, 'kind': 'chunk', 'rank': rank})
+    old = cache['generated'].get(A1_KEY, {}).get('items', [])
+    for i in range(len(old)):
+        cache['audited'].pop(f'{A1_KEY}#{i}', None)
+    cache['generated'][A1_KEY] = {
+        'word': {'id': A1_KEY, 'de': '(time & place)', 'article': None, 'en': '', 'type': 'chunk', 'level': 'A1'},
+        'items': items,
+    }
+    save_cache(cache)
+    print(f'{len(items)} A1 chunk items kept of {len(out["items"])}; tokens {usage}')
+
+
+# --- Selection: the most useful N per level, in teaching order -------------
+
+PER_LEVEL = {'A1': 30, 'A2': 60, 'B1': 80, 'B2': 80}
+
+RANK_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['order'],
+    'properties': {'order': {'type': 'array', 'items': {'type': 'string'}}},
+}
+
+RANK_PROMPT = """You are a German teacher choosing which preposition exercises a CEFR {level} learner should
+practise first. You get exercises (key, rule, sentence; "goethe": true if the pairing appears in
+an official Goethe-Institut word list). Order ALL keys from most to least useful: how often a
+learner at this level will need the pairing in everyday life, then exam relevance. Put last any
+exercise whose sentence sounds stiff, regional or unnatural, or that repeats a pairing already
+covered by another exercise. Respond as JSON: {{"order": [keys...]}}."""
+
+
+def clean(cache, k, it):
+    a = cache['audited'].get(k)
+    return bool(a) and a['answer'].lower() == it['preposition'].lower() and not a['other_fitting'] and a['natural'] \
+        and (it.get('kind') == 'chunk' or a['case'] == it['case'])
+
+
+def select(key, levels):
+    cache = load_cache()
+    texts = goethe_text()
+    cache.setdefault('selected', {})
+    for level in levels:
+        n = PER_LEVEL[level]
+        if level == 'A1':
+            items = [(f'{A1_KEY}#{i}', it) for i, it in enumerate(cache['generated'].get(A1_KEY, {}).get('items', []))]
+            keys = [k for k, it in sorted(items, key=lambda x: x[1]['rank']) if clean(cache, k, it)]
+        else:
+            pool = []
+            # Verb/adjective/noun pairings of this level's words AND the level
+            # below: A1 practises time/place chunks instead, so the most
+            # common pairings (warten auf, sich freuen auf — A1 words) are
+            # first practised at A2.
+            below = LEVEL_ORDER[max(0, LEVEL_ORDER.index(level) - 1)]
+            for wid, e in cache['generated'].items():
+                if e['word']['level'] not in (level, below) or wid == A1_KEY:
+                    continue
+                for i, it in enumerate(e['items']):
+                    k = f'{wid}#{i}'
+                    if clean(cache, k, it):
+                        pool.append({'key': k, 'rule': it['rule'], 'sentence': it['sentence'],
+                                     'goethe': bool(seen_in_goethe(texts, e['word'], it['preposition'], level))})
+            out, _ = call_openai(key, RANK_PROMPT.format(level=level), json.dumps(pool, ensure_ascii=False), 'rank', RANK_SCHEMA)
+            valid = {p['key'] for p in pool}
+            keys = [k for k in dict.fromkeys(out['order']) if k in valid]
+        cache['selected'][level] = keys[:n]
+        print(f'{level}: {len(keys)} clean items -> kept {len(cache["selected"][level])}')
+    save_cache(cache)
 
 
 # --- Level check against the Goethe lists (facts only) ---------------------
@@ -405,7 +522,7 @@ def review():
             else:
                 if a['answer'].lower() != it['preposition'].lower():
                     flags.append(f"checker chose '{a['answer']}'")
-                if a['case'] != it['case']:
+                if it.get('kind') != 'chunk' and a['case'] != it['case']:
                     flags.append(f"checker says {a['case']}")
                 if a['other_fitting']:
                     flags.append('also fits: ' + ', '.join(a['other_fitting']))
@@ -415,7 +532,9 @@ def review():
             rows.append({
                 'level': entry['word']['level'], 'word': entry['word']['de'], 'rule': it['rule'],
                 'sentence': it['sentence'], 'hint_en': it['hint_en'], 'hint_zh': it['hint_zh'],
-                'answer': f"{it['preposition']} + {it['case']}", 'wrong_options': ', '.join(it['distractors']),
+                'key': f'{wid}#{i}',
+                'answer': it['preposition'] if it.get('kind') == 'chunk' else f"{it['preposition']} + {it['case']}",
+                'wrong_options': ', '.join(it['distractors']),
                 'also_valid': ', '.join(it['also_valid']), 'goethe_list': goethe, 'flags': '; '.join(flags),
             })
     rows.sort(key=lambda r: (LEVEL_ORDER.index(r['level']), r['word']))
@@ -425,6 +544,26 @@ def review():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ['level'])
         w.writeheader()
         w.writerows(rows)
+    # The chosen set per level, in teaching order, as the game will show it:
+    # 3 options per card (the answer + the first 2 checked-wrong options).
+    selected = cache.get('selected', {})
+    by_key = {r['key']: r for r in rows}
+    sel_rows = []
+    for lv in LEVEL_ORDER:
+        for pos, k in enumerate(selected.get(lv, []), 1):
+            r = dict(by_key[k])
+            r['level'] = lv  # the game level, which can be above the word's own
+            r['order'] = pos
+            r['wrong_options'] = ', '.join(r['wrong_options'].split(', ')[:2])
+            sel_rows.append(r)
+    if sel_rows:
+        sel_path = os.path.join(REVIEW_DIR, 'preposition-exercises-selected.csv')
+        with open(sel_path, 'w', encoding='utf-8-sig', newline='') as f:
+            fields = ['level', 'order', 'rule', 'sentence', 'answer', 'wrong_options', 'hint_en', 'hint_zh', 'goethe_list']
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+            w.writeheader()
+            w.writerows(sel_rows)
+        print(f'selected: {len(sel_rows)} items -> {os.path.relpath(sel_path, REPO_ROOT)}')
     flagged = [r for r in rows if r['flags']]
     print(f'{len(rows)} items, {len(flagged)} flagged, '
           f"{sum(1 for r in rows if r['goethe_list'])} found in a Goethe list -> {os.path.relpath(path, REPO_ROOT)}")
@@ -436,7 +575,7 @@ def review():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('step', choices=['generate', 'audit', 'repair', 'redo-stiff', 'review'])
+    ap.add_argument('step', choices=['generate', 'a1-basics', 'audit', 'repair', 'redo-stiff', 'select', 'review'])
     ap.add_argument('--levels', nargs='+', default=['A1', 'A2'])
     args = ap.parse_args()
     if args.step == 'review':
@@ -451,6 +590,10 @@ def main():
     key = load_key()
     if args.step == 'generate':
         generate(key, set(args.levels))
+    elif args.step == 'a1-basics':
+        a1_basics(key)
+    elif args.step == 'select':
+        select(key, args.levels)
     else:
         audit(key)
 
