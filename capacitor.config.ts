@@ -39,7 +39,9 @@ const config: CapacitorConfig = {
     // always the live site). "mic" = this build has the microphone
     // permission text — without it iOS kills the app the moment the page
     // asks for the mic, so VoiceInputButton hides in older builds.
-    appendUserAgent: 'SpelloApp/mic',
+    // "camera" = it has the camera permission text, for the Photo page's
+    // "Take Photo" (NavBar hides the Photo tab in older builds).
+    appendUserAgent: 'SpelloApp/mic SpelloApp/camera',
   },
   plugins: {
     // The page sets light/dark status-bar text per theme (AppBackground).

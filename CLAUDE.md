@@ -90,11 +90,12 @@ Bundle ID `com.spelloapp.app`, team `STULKPS2Z7`. The current build is 1.0 (3), 
 - **Listening sentences** (3rd review's final step, `lib/listening.ts`, `listening-sentence` Edge Function): made on first use and shared by all learners (`listening_sentences` table + `custom-word-audio` bucket), each checked by a blind gap-fill and a speech-recognition playback; only verified audio is served. Prefetched at session start; words without one keep the single-word step. Reported sentences are replaced on next use; /admin lists them.
 - **Grammar progress** (Präpositionen, Plural + past-tense stats) is account-wide in `wb2_grammar_progress`, synced as `user_progress.grammar_progress` (`lib/grammarProgress.ts`).
 - **Sentence audio is never played automatically:** `speakSentence` creates a paid recording, so only use it behind a 🔊 tap (`TextSpeakerButton`).
+- **Photo page** (`/photo`, new 5th tab, Dec 2026; ported from Yutong's Huayu): photo → 3–5 words at the learner's level + one scene sentence (`photo-vocabulary` Edge Function, gpt-4o-mini vision, `kind: 'photo'`, max 20 photos/day signed in, 5 anonymous). Words are corpus-matched (`corpusLookup`) and ticked ones go into My dictionary as Introduced (`lib/customWords.ts`, shared with the Words page). The photo is never stored server-side; the gallery is IndexedDB on the device only (`lib/photoAlbum.ts`), not synced. The tab is hidden in iOS builds without the `SpelloApp/camera` marker (camera permission added for build 4).
 - **Accounts and admin:** in-app "Delete my account" (`delete-account`). Emailed admin reports. Yutong added as admin. Bug-report emails go to both admins.
 
 ## Unfinished / known issues
 
-- **TestFlight build 4 isn't uploaded yet.** It's committed and synced: microphone permission plus the `SpelloApp/mic` marker. Until it's installed, voice entry is web-only.
+- **TestFlight build 4 isn't uploaded yet.** It's committed and synced: microphone permission plus the `SpelloApp/mic` marker. It now also needs the camera permission (`NSCameraUsageDescription`) and `SpelloApp/camera` marker: run `npx cap sync ios` on the Mac before archiving. Until it's installed, voice entry is web-only.
 - **`delete-account`'s server side has never run on a real account.** Only the UI was tested, with mocks. Test it with a spare email before App Store submission.
 - **Präpositionen lists exist for A1 (30) and A2 (60) only.** B1/B2 (80 each) are planned, same pipeline; until then B1/B2 learners practise the A2 list.
 - **Mistakes "Clear all"** covers sentence mistakes only, not article mistakes.

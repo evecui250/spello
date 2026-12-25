@@ -27,6 +27,7 @@ const KIND_LABEL: Record<string, string> = {
   word_audio: 'Word audio (voice)',
   words_in_context: 'Words in Context texts',
   pdf_import: 'PDF book imports',
+  photo: 'Photo vocabulary (photo → words)',
   speech_to_text: 'Voice entry (speech to text)',
   listening: 'Listening sentences (made once, shared)',
   pet_chat: 'Pet chat',

@@ -4,6 +4,8 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Spello uses the microphone only when you tap "Say it instead" to speak a German sentence.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Spello uses the camera only when you take a photo on the Photo page to learn the German words for what's in it.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

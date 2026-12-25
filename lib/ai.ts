@@ -397,6 +397,33 @@ export async function defineHeadwords(terms: Headword[], importId: string): Prom
   return data.words;
 }
 
+// Backs the Photo page (app/photo/page.tsx and the photo-vocabulary Edge
+// Function): a shrunk JPEG of the learner's photo -> 3–5 words (same
+// fields as lookupWord, plus where in the photo each thing is) and one
+// sentence describing the scene. Returns null when the model couldn't name
+// anything in the photo. An image call is slower than a text one, hence
+// the longer timeout.
+export interface PhotoWord extends LookupWordResult {
+  // Normalized center of the thing the word names (0..1, origin top-left).
+  x: number;
+  y: number;
+}
+export interface PhotoSentence { de: string; en: string; zh: string; grammar: string }
+export interface PhotoAnalysis { title: string; words: PhotoWord[]; sentence: PhotoSentence }
+
+const PHOTO_TIMEOUT_MS = 60000;
+
+export async function analyzePhoto(jpegBase64: string, level: string): Promise<PhotoAnalysis | null> {
+  const { data, error } = await invokeWithTimeout<{ found?: boolean; limitReached?: boolean } & Partial<PhotoAnalysis>>(
+    'photo-vocabulary', { image: jpegBase64, level }, PHOTO_TIMEOUT_MS,
+  );
+  if (error) rethrow(error);
+  if (data?.limitReached) throw new DailyLimitReachedError();
+  if (data?.found === false) return null;
+  if (!Array.isArray(data?.words) || !data?.sentence) throw new Error('Malformed AI response');
+  return { title: data.title ?? '', words: data.words, sentence: data.sentence };
+}
+
 // Generates and caches a real pronunciation clip for a just-added custom
 // word (see app/words/page.tsx's handleAddWord and generate-word-audio's
 // own comment for the full rationale) — fire-and-forget by design, never

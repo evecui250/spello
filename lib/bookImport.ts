@@ -43,7 +43,7 @@ const CONCURRENCY = 3;
 
 // "der Tisch" / "Tisch," / "sich freuen" all key the same as the corpus's
 // own bare dictionary form.
-function matchKey(s: string): string {
+export function matchKey(s: string): string {
   return s
     .toLowerCase()
     .replace(/ß/g, 'ss') // Swiss books write "heiss" for "heiß"
@@ -62,7 +62,7 @@ let corpusIndex: Map<string, Word[]> | null = null;
 // "Unternehmen" the verb "unternehmen". A headword written with an
 // article, or capitalized, only matches a corpus noun; a lowercase one
 // only a non-noun. No acceptable match -> the AI defines it instead.
-function corpusLookup(term: string): Word | undefined {
+export function corpusLookup(term: string): Word | undefined {
   if (!corpusIndex) {
     corpusIndex = new Map();
     for (const w of WORDS) {

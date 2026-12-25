@@ -70,7 +70,7 @@ export default function PrivacyPage() {
           <h2 className="font-semibold text-stone-800">Third parties</h2>
           <ul className="list-disc pl-5 flex flex-col gap-1">
             <li><strong>Supabase</strong> — authentication and database hosting.</li>
-            <li><strong>OpenAI</strong> — generates practice sentences and corrects your translation attempts. Only the specific sentence/translation being processed is sent, not your email or account history. If you tap &ldquo;Say it instead&rdquo;, that short recording is sent to OpenAI to turn it into text; Spello doesn&apos;t store the audio, and the microphone is only used while you&apos;re recording.</li>
+            <li><strong>OpenAI</strong> — generates practice sentences and corrects your translation attempts. Only the specific sentence/translation being processed is sent, not your email or account history. If you tap &ldquo;Say it instead&rdquo;, that short recording is sent to OpenAI to turn it into text; Spello doesn&apos;t store the audio, and the microphone is only used while you&apos;re recording. A photo you choose on the Photo page is shrunk on your device and sent to OpenAI once to name what&apos;s in it; Spello doesn&apos;t store it on its servers (your photo gallery stays on your device).</li>
           </ul>
         </section>
 
