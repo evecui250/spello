@@ -68,7 +68,7 @@ npx tsc --noEmit -p .       # typecheck (there's no test suite)
 
 ## TestFlight upload
 
-Bundle ID `com.spelloapp.app`, team `STULKPS2Z7`. The current build is 1.0 (3), which expires around 2027-01-16.
+Bundle ID `com.spelloapp.app`, team `STULKPS2Z7`. The current build is 1.0 (4) (archived 2026-12-25; build 3 expires around 2027-01-16).
 
 1. Bump `CURRENT_PROJECT_VERSION` in both build configs in `ios/App/App.xcodeproj/project.pbxproj`. Bump `MARKETING_VERSION` only for a new version.
 2. Check that `ios/App/App/capacitor.config.json` points at the live URL (it gets swapped to localhost for simulator tests). Then run:
@@ -95,7 +95,7 @@ Bundle ID `com.spelloapp.app`, team `STULKPS2Z7`. The current build is 1.0 (3), 
 
 ## Unfinished / known issues
 
-- **TestFlight build 4 isn't uploaded yet.** It's committed and synced: microphone permission plus the `SpelloApp/mic` marker. It now also needs the camera permission (`NSCameraUsageDescription`) and `SpelloApp/camera` marker: run `npx cap sync ios` on the Mac before archiving. Until it's installed, voice entry is web-only.
+- **TestFlight build 4** (microphone + camera permissions, `SpelloApp/mic SpelloApp/camera` markers, `spelloapp.com` in `allowNavigation`) was archived on 2026-12-25 and handed to the owner to upload. Until testers install it, voice entry and the Photo tab are web-only.
 - **`delete-account`'s server side has never run on a real account.** Only the UI was tested, with mocks. Test it with a spare email before App Store submission.
 - **Präpositionen lists exist for A1 (30) and A2 (60) only.** B1/B2 (80 each) are planned, same pipeline; until then B1/B2 learners practise the A2 list.
 - **Mistakes "Clear all"** covers sentence mistakes only, not article mistakes.
@@ -103,7 +103,7 @@ Bundle ID `com.spelloapp.app`, team `STULKPS2Z7`. The current build is 1.0 (3), 
 
 ## Next planned steps
 
-1. Upload build 4. Also add `spelloapp.com` to `allowNavigation` before or in that build.
+1. Make sure build 4 is uploaded and installed by testers.
 2. Move the site to `spelloapp.com`, still on GitHub Pages, before App Store launch:
    - `basePath` becomes `''`, and `server.url` changes.
    - Hand signed-out users' localStorage over from the old origin.

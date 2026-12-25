@@ -20,7 +20,9 @@ const config: CapacitorConfig = {
     // keeps URLs that start with `url` above verbatim — so a full page
     // load of ".../spello" (no trailing slash, which Next.js uses for Home
     // when it recovers from a just-deployed version) was handed to Safari.
-    allowNavigation: ['evecui250.github.io'],
+    // spelloapp.com too, so the site can move to its own domain (planned
+    // before App Store launch) without this build handing it to Safari.
+    allowNavigation: ['evecui250.github.io', 'spelloapp.com', 'www.spelloapp.com'],
   },
   ios: {
     // Edge to edge: the WebView fills the whole screen, under the status
